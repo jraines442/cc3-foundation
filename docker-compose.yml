@@ -1,0 +1,99 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: cc3-postgres
+    environment:
+      POSTGRES_USER: cc3_user
+      POSTGRES_PASSWORD: cc3_dev_password
+      POSTGRES_DB: cc3_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cc3_user"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis for caching and job queue
+  redis:
+    image: redis:7-alpine
+    container_name: cc3-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Backend API
+  api:
+    build:
+      context: ./packages/api
+      dockerfile: Dockerfile
+    container_name: cc3-api
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DATABASE_URL: postgresql://cc3_user:cc3_dev_password@postgres:5432/cc3_db
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: cc3_dev_secret_change_in_production
+      LOG_LEVEL: debug
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./packages/api/src:/app/src
+    command: npm run dev
+
+  # Admin Portal
+  admin:
+    build:
+      context: ./packages/admin-portal
+      dockerfile: Dockerfile
+    container_name: cc3-admin
+    environment:
+      REACT_APP_API_URL: http://localhost:3000
+      REACT_APP_ENV: development
+    ports:
+      - "3001:3000"
+    depends_on:
+      - api
+    volumes:
+      - ./packages/admin-portal/src:/app/src
+
+  # Citizen Portal
+  citizen:
+    build:
+      context: ./packages/citizen-portal
+      dockerfile: Dockerfile
+    container_name: cc3-citizen
+    environment:
+      REACT_APP_API_URL: http://localhost:3000
+      REACT_APP_ENV: development
+    ports:
+      - "3002:3000"
+    depends_on:
+      - api
+    volumes:
+      - ./packages/citizen-portal/src:/app/src
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  default:
+    name: cc3-network
